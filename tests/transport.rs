@@ -46,3 +46,25 @@ async fn rejects_a_server_with_another_fingerprint() {
     let other = Identity::generate().unwrap().fingerprint();
     assert!(connect(address, PROTOCOL, other).await.is_err());
 }
+
+#[tokio::test]
+async fn receives_latest_values_in_order() {
+    let (server, identity) = start_server();
+    let address = server.local_address().unwrap();
+
+    let table = tokio::spawn(async move {
+        let connection = server.accept().await.unwrap();
+        let mut previous = 0;
+        while previous < 10 {
+            let Message::Ping(value) = connection.recv_latest().await.unwrap() else { panic!("expected a ping") };
+            assert!(value > previous);
+            previous = value;
+        }
+    });
+
+    let connection = connect(address, PROTOCOL, identity.fingerprint()).await.unwrap();
+    for value in 1..=10 {
+        connection.send_latest(&Message::Ping(value)).unwrap();
+    }
+    table.await.unwrap();
+}

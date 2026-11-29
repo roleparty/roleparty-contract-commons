@@ -1,5 +1,6 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::crypto::CryptoProvider;
@@ -38,7 +39,7 @@ impl Server {
 
     pub async fn accept(&self) -> Result<Connection, TransportError> {
         let incoming = self.endpoint.accept().await.ok_or(TransportError::Closed)?;
-        Ok(Connection(incoming.await?))
+        Ok(Connection::new(incoming.await?))
     }
 }
 
@@ -55,24 +56,64 @@ pub async fn connect(address: SocketAddr, protocol: &[u8], fingerprint: Fingerpr
     };
     let mut endpoint = quinn::Endpoint::client(local)?;
     endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?)));
-    Ok(Connection(endpoint.connect(address, SERVER_NAME)?.await?))
+    Ok(Connection::new(endpoint.connect(address, SERVER_NAME)?.await?))
 }
 
-pub struct Connection(quinn::Connection);
+pub struct Connection {
+    inner: quinn::Connection,
+    sent: AtomicU64,
+    received: Mutex<LatestFilter>,
+}
 
 impl Connection {
+    fn new(inner: quinn::Connection) -> Self {
+        Self { inner, sent: AtomicU64::new(0), received: Mutex::new(LatestFilter::default()) }
+    }
+
     pub fn remote_address(&self) -> SocketAddr {
-        self.0.remote_address()
+        self.inner.remote_address()
     }
 
     pub async fn open_stream(&self) -> Result<Stream, TransportError> {
-        let (send, recv) = self.0.open_bi().await?;
+        let (send, recv) = self.inner.open_bi().await?;
         Ok(Stream { send, recv })
     }
 
     pub async fn accept_stream(&self) -> Result<Stream, TransportError> {
-        let (send, recv) = self.0.accept_bi().await?;
+        let (send, recv) = self.inner.accept_bi().await?;
         Ok(Stream { send, recv })
+    }
+
+    pub fn send_latest<T: Serialize>(&self, message: &T) -> Result<(), TransportError> {
+        let sequence = self.sent.fetch_add(1, Ordering::Relaxed);
+        let mut bytes = sequence.to_le_bytes().to_vec();
+        bytes.extend(postcard::to_stdvec(message)?);
+        Ok(self.inner.send_datagram(bytes.into())?)
+    }
+
+    pub async fn recv_latest<T: DeserializeOwned>(&self) -> Result<T, TransportError> {
+        loop {
+            let datagram = self.inner.read_datagram().await?;
+            let Some((sequence, payload)) = datagram.split_first_chunk::<8>() else { continue };
+            if self.received.lock().unwrap().accept(u64::from_le_bytes(*sequence)) {
+                return Ok(postcard::from_bytes(payload)?);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct LatestFilter {
+    last: Option<u64>,
+}
+
+impl LatestFilter {
+    fn accept(&mut self, sequence: u64) -> bool {
+        if self.last.is_some_and(|last| sequence <= last) {
+            return false;
+        }
+        self.last = Some(sequence);
+        true
     }
 }
 
@@ -102,5 +143,19 @@ impl Stream {
         let mut bytes = vec![0; length];
         self.recv.read_exact(&mut bytes).await?;
         Ok(postcard::from_bytes(&bytes)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latest_filter_drops_older_and_repeated_sequences() {
+        let mut filter = LatestFilter::default();
+        assert!(filter.accept(3));
+        assert!(!filter.accept(2));
+        assert!(!filter.accept(3));
+        assert!(filter.accept(7));
     }
 }

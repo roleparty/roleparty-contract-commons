@@ -23,5 +23,7 @@ pub enum TransportError {
     #[error(transparent)]
     Read(#[from] quinn::ReadExactError),
     #[error(transparent)]
+    SendDatagram(#[from] quinn::SendDatagramError),
+    #[error(transparent)]
     Codec(#[from] postcard::Error),
 }
