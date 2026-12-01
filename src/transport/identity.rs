@@ -22,6 +22,18 @@ impl Identity {
     pub fn fingerprint(&self) -> Fingerprint {
         Fingerprint::of(&self.certificate)
     }
+
+    pub fn from_der(certificate: Vec<u8>, key: Vec<u8>) -> Self {
+        Self { certificate: CertificateDer::from(certificate), key: PrivatePkcs8KeyDer::from(key) }
+    }
+
+    pub fn certificate_der(&self) -> &[u8] {
+        self.certificate.as_ref()
+    }
+
+    pub fn key_der(&self) -> &[u8] {
+        self.key.secret_pkcs8_der()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -73,5 +85,15 @@ mod tests {
     #[test]
     fn each_identity_has_its_own_fingerprint() {
         assert_ne!(Identity::generate().unwrap().fingerprint(), Identity::generate().unwrap().fingerprint());
+    }
+
+    #[test]
+    fn identity_round_trips_through_der() {
+        let identity = Identity::generate().unwrap();
+
+        let restored = Identity::from_der(identity.certificate_der().to_vec(), identity.key_der().to_vec());
+
+        assert_eq!(restored.certificate_der(), identity.certificate_der());
+        assert_eq!(restored.key_der(), identity.key_der());
     }
 }
