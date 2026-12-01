@@ -14,7 +14,7 @@ use super::{Fingerprint, Identity, TransportError};
 
 const MAX_MESSAGE_SIZE: usize = 1024 * 1024;
 
-fn provider() -> Arc<CryptoProvider> {
+pub(super) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 

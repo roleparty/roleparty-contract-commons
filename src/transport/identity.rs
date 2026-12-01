@@ -1,10 +1,12 @@
 use std::fmt;
 use std::str::FromStr;
 
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::sign::CertifiedKey;
 use sha2::{Digest, Sha256};
 
 use super::TransportError;
+use super::connection::provider;
 
 pub(crate) const SERVER_NAME: &str = "roleparty";
 
@@ -23,8 +25,11 @@ impl Identity {
         Fingerprint::of(&self.certificate)
     }
 
-    pub fn from_der(certificate: Vec<u8>, key: Vec<u8>) -> Self {
-        Self { certificate: CertificateDer::from(certificate), key: PrivatePkcs8KeyDer::from(key) }
+    pub fn from_der(certificate: Vec<u8>, key: Vec<u8>) -> Result<Self, TransportError> {
+        let certificate = CertificateDer::from(certificate);
+        let key = PrivatePkcs8KeyDer::from(key);
+        CertifiedKey::from_der(vec![certificate.clone()], PrivateKeyDer::Pkcs8(key.clone_key()), &provider())?;
+        Ok(Self { certificate, key })
     }
 
     pub fn certificate_der(&self) -> &[u8] {
@@ -91,9 +96,22 @@ mod tests {
     fn identity_round_trips_through_der() {
         let identity = Identity::generate().unwrap();
 
-        let restored = Identity::from_der(identity.certificate_der().to_vec(), identity.key_der().to_vec());
+        let restored = Identity::from_der(identity.certificate_der().to_vec(), identity.key_der().to_vec()).unwrap();
 
         assert_eq!(restored.certificate_der(), identity.certificate_der());
         assert_eq!(restored.key_der(), identity.key_der());
+    }
+
+    #[test]
+    fn from_der_rejects_invalid_bytes() {
+        assert!(Identity::from_der(vec![1, 2, 3], vec![4, 5, 6]).is_err());
+    }
+
+    #[test]
+    fn from_der_rejects_a_key_from_another_identity() {
+        let first_identity = Identity::generate().unwrap();
+        let second_identity = Identity::generate().unwrap();
+
+        assert!(Identity::from_der(first_identity.certificate_der().to_vec(), second_identity.key_der().to_vec()).is_err());
     }
 }
