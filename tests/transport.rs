@@ -1,3 +1,5 @@
+use roleparty_contract_commons::transport::MAX_MESSAGE_SIZE;
+use roleparty_contract_commons::transport::TransportError;
 use roleparty_contract_commons::transport::{Identity, Server, connect};
 use serde::{Deserialize, Serialize};
 
@@ -67,4 +69,23 @@ async fn receives_latest_values_in_order() {
         connection.send_latest(&Message::Ping(value)).unwrap();
     }
     table.await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_an_oversized_message() {
+    let (server, identity) = start_server();
+    let address = server.local_address().unwrap();
+
+    tokio::spawn(async move {
+        let connection = server.accept().await.unwrap();
+        connection.accept_stream().await.ok();
+    });
+
+    let connection = connect(address, PROTOCOL, identity.fingerprint()).await.unwrap();
+    let mut stream = connection.open_stream().await.unwrap();
+
+    let message = vec![0u8; MAX_MESSAGE_SIZE + 1];
+
+    let result = stream.send(&message).await;
+    assert!(matches!(result, Err(TransportError::MessageTooLarge(_))));
 }

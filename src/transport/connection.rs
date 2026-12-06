@@ -12,7 +12,7 @@ use super::identity::SERVER_NAME;
 use super::verifier::PinnedVerifier;
 use super::{Fingerprint, Identity, TransportError};
 
-const MAX_MESSAGE_SIZE: usize = 1024 * 1024;
+pub const MAX_MESSAGE_SIZE: usize = 1024 * 1024 * 32;
 
 pub(super) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
